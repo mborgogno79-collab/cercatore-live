@@ -1,0 +1,35 @@
+# Ogni notte pubblica l'"ancora" della catena dei certificati (vedi strumenti/ancora.mjs e catena.html).
+# Il commit di GitHub fissa data e ora; OpenTimestamps aggiunge una marca temporale indipendente da GitHub.
+name: Ancora della catena dei certificati
+on:
+  schedule:
+    - cron: '30 2 * * *'   # 02:30 UTC = 03:30 in Italia (04:30 con l'ora legale)
+  workflow_dispatch: {}
+permissions:
+  contents: write
+concurrency: ancora-catena
+jobs:
+  ancora:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Controlla la catena e scrive l'ancora di oggi
+        run: node strumenti/ancora.mjs
+      - name: Marca temporale OpenTimestamps (indipendente da GitHub)
+        continue-on-error: true
+        run: |
+          pip install --quiet opentimestamps-client
+          for f in dati/catena/giorni/*.txt; do [ -f "$f.ots" ] || ots stamp "$f"; done
+          for f in dati/catena/giorni/*.ots; do ots upgrade "$f" || true; done
+          rm -f dati/catena/giorni/*.bak
+      - name: Pubblica
+        run: |
+          git config user.name "cercatore-ancora"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dati/catena
+          if git diff --cached --quiet; then echo "Niente di nuovo"; exit 0; fi
+          git commit -m "Ancora della catena dei certificati $(date -u +%Y-%m-%d)"
+          git push

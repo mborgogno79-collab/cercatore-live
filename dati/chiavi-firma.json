@@ -1,0 +1,4 @@
+{
+  "nota": "Chiavi PUBBLICHE con cui il server firma i certificati Il Cercatore Certificato (Ed25519, 32 byte in base64). Le chiavi vecchie restano qui per controllare i certificati firmati prima di un cambio di chiave.",
+  "chiavi": []
+}
