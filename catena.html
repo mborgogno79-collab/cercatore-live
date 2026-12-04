@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Il Cercatore · Catena dei certificati</title>
+<style>
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #F4EEE2; color: #1F2A22; }
+  header { background: #2F4A35; color: #F4EEE2; padding: 18px 16px; }
+  header h1 { margin: 0; font-size: 21px; }
+  main { max-width: 680px; margin: 0 auto; padding: 16px 16px 40px; line-height: 1.5; }
+  .status { padding: 14px 16px; border-radius: 12px; font-weight: 800; font-size: 18px; margin: 14px 0; }
+  .ok { background: #DCEFD9; color: #1E5C2A; }
+  .bad { background: #F8D7D5; color: #9B1C1C; }
+  .wait { background: #EFE7D4; color: #5f665e; }
+  button { font-size: 17px; padding: 12px 18px; border-radius: 10px; border: 0; background: #C8913A; color: #1F2A22; font-weight: 700; }
+  code { background: #fff; padding: 1px 5px; border-radius: 5px; font-size: 13px; word-break: break-all; }
+  .muted { color: #5f665e; font-size: 14px; }
+  ul { padding-left: 20px; }
+</style>
+</head>
+<body>
+<header><h1>🔗 Il Cercatore · Catena dei certificati</h1></header>
+<main>
+  <p>Ogni volta che un certificato nasce, viene annullato o reso anonimo, il server aggiunge un <b>anello</b> a una catena.
+  Ogni anello contiene l'impronta del certificato e l'impronta dell'anello prima. Ogni notte l'impronta dell'ultimo anello
+  viene pubblicata qui, in <a href="dati/catena/ancore.txt">ancore.txt</a>, con data e ora di GitHub e una marca
+  temporale indipendente (<a href="https://opentimestamps.org" rel="noopener">OpenTimestamps</a>).</p>
+  <p>Così nessuno, nemmeno chi gestisce il server, può cambiare di nascosto un certificato vecchio: la catena non
+  tornerebbe più con le impronte già pubblicate. Questa pagina scarica tutta la catena e la ricontrolla da capo,
+  direttamente nel tuo browser.</p>
+  <p class="muted">Nella catena non ci sono codici dei certificati, nomi, posizioni o microchip: solo impronte SHA-256.</p>
+  <button id="go">Ricontrolla tutta la catena</button>
+  <div id="out"></div>
+  <p class="muted">Per i tecnici: hash di ogni anello = SHA-256 di <code>prev|seq|at|evento|rif|impronta</code>;
+  il primo anello ha <code>prev</code> = 64 zeri; <code>rif</code> = SHA-256 di <code>cercatore|CODICE|impronta della foto</code>;
+  <code>impronta</code> = SHA-256 del testo firmato del certificato. Anelli: funzione pubblica <code>cert_catena(p_da, p_quanti)</code>.
+  Codice del controllo: <a href="catena.js">catena.js</a>.</p>
+</main>
+<script type="module">
+  import { scaricaCatena, leggiAncore, verificaCatena } from './catena.js';
+  const out = document.getElementById('out');
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  const fmt = (d) => new Date(d).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' });
+  document.getElementById('go').addEventListener('click', async () => {
+    out.innerHTML = '<div class="status wait">Scarico la catena…</div>';
+    try {
+      const anelli = await scaricaCatena((n) => { out.innerHTML = '<div class="status wait">Scaricati ' + n + ' anelli…</div>'; });
+      let ancore = [];
+      try { ancore = leggiAncore(await (await fetch('dati/catena/ancore.txt', { cache: 'no-store' })).text()); } catch (e) { /* nessuna ancora */ }
+      out.innerHTML = '<div class="status wait">Ricontrollo ' + anelli.length + ' anelli…</div>';
+      const r = await verificaCatena(anelli, ancore);
+      const ultima = ancore[ancore.length - 1];
+      out.innerHTML = r.ok
+        ? '<div class="status ok">✅ Catena integra</div><ul>'
+          + '<li>' + r.anelli + ' anelli ricontrollati uno per uno.</li>'
+          + '<li>' + r.ancoreOk + ' ancore pubblicate su ' + ancore.length + ' confermate.</li>'
+          + (ultima ? '<li>Ultima ancora: ' + fmt(ultima.data) + ', anello n. ' + ultima.seq + '.</li>' : '<li>Nessuna ancora pubblicata finora.</li>')
+          + (r.ultimo ? '<li>Ultimo anello: n. ' + r.ultimo.seq + ' del ' + fmt(r.ultimo.at) + '<br><code>' + esc(r.ultimo.hash) + '</code></li>' : '')
+          + '</ul>'
+        : '<div class="status bad">⚠️ La catena NON torna</div><ul>' + r.errori.map((e) => '<li>' + esc(e) + '</li>').join('') + '</ul>';
+    } catch (e) {
+      out.innerHTML = '<div class="status bad">' + (e.nonAttiva ? 'La catena non è ancora attiva sul server.' : 'Non riesco a scaricare la catena: serve internet. Riprova.') + '</div>';
+    }
+  });
+</script>
+</body>
+</html>

@@ -34,7 +34,7 @@
     <input id="c" placeholder="K7QF-2M9X" autocomplete="off" aria-label="Codice">
     <button id="b">Verifica</button>
   </form>
-  <p class="muted" id="note">Il certificato è registrato sul server al momento della raccolta. Posizione e ora vengono dal GPS del telefono; il comune lo calcola il server dalla posizione; la foto è conservata sul server e non può servire per due certificati. Peso e tesserino sono dichiarati dal raccoglitore. Per privacy si mostra solo il comune, mai il punto esatto.</p>
+  <p class="muted" id="note">Il certificato è registrato sul server al momento della raccolta. Posizione e ora vengono dal GPS del telefono; il comune lo calcola il server dalla posizione; la foto è conservata sul server e non può servire per due certificati. Peso e tesserino sono dichiarati dal raccoglitore. Per privacy si mostra solo il comune, mai il punto esatto. Ogni certificato è firmato digitalmente dal server e registrato in una <a href="catena.html">catena pubblica</a> controllabile da chiunque.</p>
 </main>
 <script>
   // Pagina pubblica di verifica: il codice arriva dal QR del certificato (dopo il #).
@@ -66,6 +66,97 @@
     return m ? m[1] + '-' + m[2] : null;
   }
 
+  // ---------- Firma digitale e catena (si attivano da sole quando il server le ha) ----------
+  const hex = (buf) => Array.from(new Uint8Array(buf), (x) => x.toString(16).padStart(2, '0')).join('');
+  const sha256 = async (t) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
+  const unb64 = (s) => Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0));
+  const rpc = (name, body) => fetch(URL + '/rest/v1/rpc/' + name, {
+    method: 'POST', headers: { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }).then((r) => r.json());
+  const sameTime = (a, b) => (a == null && b == null) || (a != null && b != null && new Date(a).getTime() === new Date(b).getTime());
+  const same = (a, b) => (a ?? null) === (b ?? null);
+  // I dati mostrati sono proprio quelli firmati?
+  function datiUguali(p, c) {
+    return same(p.code, c.code) && same(p.nickname, c.nickname) && same(p.permit, c.permit) && same(p.kind, c.kind)
+      && same(p.weight_grams, c.weight_grams) && same(p.comune, c.comune) && same(p.provincia, c.provincia)
+      && same(p.place_source, c.place_source) && same(p.raggruppato, c.raggruppato) && same(p.dog_name, c.dog_name)
+      && same(p.dog_asl, c.dog_asl) && same(p.tcr_ok, c.tcr_ok) && same(p.f24_ok, c.f24_ok)
+      && same(p.cancel_reason, c.cancel_reason) && same(p.weight_before, c.weight_before)
+      && sameTime(p.gps_time, c.gps_time) && sameTime(p.received_at, c.received_at) && sameTime(p.weighed_at, c.weighed_at)
+      && sameTime(p.weight_fixed_at, c.weight_fixed_at) && sameTime(p.cancelled_at, c.cancelled_at);
+  }
+  // Risultato: { rows: [[etichetta, testo]], bad: messaggio rosso o null }
+  async function sicurezza(c) {
+    const res = { rows: [], bad: null };
+    if (c.signed_payload === undefined) return res; // server non ancora aggiornato: la pagina resta come prima
+    const recente = Date.now() - new Date(c.received_at).getTime() < 15 * 60 * 1000;
+    let firmaOk = false;
+    if (c.sig_refused) {
+      res.bad = T('Certificato cambiato in un modo non permesso: il server si è rifiutato di firmarlo.', 'Certificate changed in a way that is not allowed: the server refused to sign it.');
+      res.rows.push([T('Firma digitale', 'Digital signature'), '❌ ' + T('rifiutata', 'refused')]);
+    } else if (!c.seal_sig) {
+      res.rows.push([T('Firma digitale', 'Digital signature'), recente ? '⏳ ' + T('in arrivo (entro un minuto)', 'arriving (within a minute)') : T('non ancora firmato', 'not signed yet')]);
+    } else {
+      let chiavi = [];
+      try { chiavi = (await (await fetch('dati/chiavi-firma.json', { cache: 'no-store' })).json()).chiavi || []; } catch (e) { /* nessuna chiave */ }
+      const k = chiavi.find((x) => x.id === c.sig_key);
+      let valida = null;
+      if (k) {
+        try {
+          const pub = await crypto.subtle.importKey('raw', unb64(k.pubblica), { name: 'Ed25519' }, false, ['verify']);
+          valida = await crypto.subtle.verify('Ed25519', pub, unb64(c.seal_sig), new TextEncoder().encode(c.signed_payload));
+        } catch (e) { valida = null; }
+      }
+      let p = null;
+      try { p = JSON.parse(c.signed_payload); } catch (e) { valida = false; }
+      if (!k) {
+        res.rows.push([T('Firma digitale', 'Digital signature'), '⚠️ ' + T('firmato con una chiave che questa pagina non conosce', 'signed with a key this page does not know')]);
+      } else if (valida === null) {
+        res.rows.push([T('Firma digitale', 'Digital signature'), T('questo browser non sa controllare la firma: aggiornalo o prova con un altro', 'this browser cannot check the signature: update it or try another one')]);
+      } else if (!valida) {
+        res.bad = T('Firma digitale NON valida: i dati non sono quelli firmati dal server.', 'Digital signature NOT valid: the data is not what the server signed.');
+        res.rows.push([T('Firma digitale', 'Digital signature'), '❌ ' + T('non valida', 'not valid')]);
+      } else if (!datiUguali(p, c) || !c.sig_current) {
+        // Appena annullato: la nuova firma arriva entro un minuto. Altrimenti i dati sono stati cambiati.
+        const inAttesa = recente || (c.cancelled_at && Date.now() - new Date(c.cancelled_at).getTime() < 10 * 60 * 1000);
+        if (inAttesa) {
+          res.rows.push([T('Firma digitale', 'Digital signature'), '⏳ ' + T('in aggiornamento: riprova tra un minuto', 'updating: try again in a minute')]);
+        } else {
+          res.bad = T('Dati cambiati dopo la firma del server.', 'Data changed after the server signed it.');
+          res.rows.push([T('Firma digitale', 'Digital signature'), '❌ ' + T('i dati non corrispondono a quelli firmati', 'data does not match the signed data')]);
+        }
+      } else {
+        firmaOk = true;
+        res.rows.push([T('Firma digitale', 'Digital signature'), '✅ ' + T('firma verificata', 'signature verified') + ' (' + T('chiave ', 'key ') + k.id + ', ' + fmt(c.signed_at) + ')']);
+      }
+    }
+    // Catena: l'anello di questo certificato e la sua pubblicazione notturna.
+    if (c.catena_seq) {
+      try {
+        const a = (await rpc('cert_catena', { p_da: c.catena_seq, p_quanti: 1 }))[0];
+        const p = JSON.parse(c.payload);
+        const rif = await sha256('cercatore|' + c.code + '|' + String(p.photo_sha256 || '').toLowerCase());
+        const anelloOk = a && a.seq === c.catena_seq && a.rif === rif && a.impronta === (await sha256(c.payload))
+          && a.hash === (await sha256([a.prev, a.seq, a.at, a.evento, a.rif, a.impronta].join('|')))
+          && (!firmaOk || c.payload === c.signed_payload);
+        if (!anelloOk) {
+          res.bad = res.bad || T('Il certificato non corrisponde al suo anello nella catena pubblica.', 'The certificate does not match its link in the public chain.');
+          res.rows.push([T('Catena pubblica', 'Public chain'), '❌ ' + T('non corrisponde', 'does not match')]);
+        } else {
+          let quando = null;
+          try {
+            const txt = await (await fetch('dati/catena/ancore.txt', { cache: 'no-store' })).text();
+            const an = txt.split('\n').map((l) => l.trim().split(/\s+/)).find((x) => x.length === 3 && !x[0].startsWith('#') && Number(x[1]) >= c.catena_seq);
+            if (an) quando = an[0];
+          } catch (e) { /* ancore non ancora pubblicate */ }
+          res.rows.push([T('Catena pubblica', 'Public chain'), '✅ ' + T('anello n. ', 'link no. ') + c.catena_seq + ' · '
+            + (quando ? T('pubblicato il ', 'published on ') + fmt(quando) : T('sarà pubblicato stanotte', 'will be published tonight'))]);
+        }
+      } catch (e) { /* catena non raggiungibile: non si mostra */ }
+    }
+    return res;
+  }
+
   async function check(code) {
     out.innerHTML = '<div class="status wait">' + T('Controllo…', 'Checking…') + '</div>';
     try {
@@ -92,8 +183,13 @@
         ...(TARTUFI.includes(c.kind) && c.tcr_ok != null ? [[T('Versamenti (dichiarati)', 'Payments (declared)'), vers(c)]] : []),
         [T('Registrato sul server', 'Registered on server'), fmt(c.received_at)],
       ];
+      let sic = { rows: [], bad: null };
+      try { sic = await sicurezza(c); } catch (e) { /* in caso di problemi la pagina resta come prima */ }
+      rows.push(...sic.rows);
       out.innerHTML =
-        (!c.seal_ok
+        (sic.bad
+          ? '<div class="status bad">⚠️ ' + esc(sic.bad) + ' ' + T('Questo certificato NON è valido.', 'This certificate is NOT valid.') + '</div>'
+          : !c.seal_ok
           ? '<div class="status bad">⚠️ ' + T('Dati alterati: questo certificato NON è valido', 'Data altered: this certificate is NOT valid') + '</div>'
           : c.cancelled_at
           ? '<div class="status bad">❌ ' + T('Certificato ANNULLATO dal raccoglitore il ', 'Certificate CANCELLED by the harvester on ') + fmt(c.cancelled_at) +
@@ -119,7 +215,7 @@
   if (en) {
     document.getElementById('title').textContent = '✅ Il Cercatore · Certificate check';
     document.getElementById('b').textContent = 'Check';
-    document.getElementById('note').textContent = 'The certificate is registered on the server at harvest time. Position and time come from the phone GPS; the town is computed by the server from the position; the photo is kept on the server and cannot be used for two certificates. Weight and permit are declared by the harvester. For privacy only the town is shown, never the exact spot.';
+    document.getElementById('note').textContent = 'The certificate is registered on the server at harvest time. Position and time come from the phone GPS; the town is computed by the server from the position; the photo is kept on the server and cannot be used for two certificates. Weight and permit are declared by the harvester. For privacy only the town is shown, never the exact spot. Every certificate is digitally signed by the server and recorded in a public chain that anyone can check (catena.html).';
   }
   const first = parse(decodeURIComponent(location.hash.slice(1)));
   if (first) { document.getElementById('c').value = first; check(first); }
