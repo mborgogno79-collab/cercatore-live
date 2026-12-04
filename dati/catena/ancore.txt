@@ -1,0 +1,4 @@
+# Ancore della catena dei certificati Il Cercatore Certificato.
+# Ogni notte: data e ora (UTC), numero dell'ultimo anello, sua impronta SHA-256.
+# Come ricontrollare: https://mborgogno79-collab.github.io/cercatore-live/catena.html
+2026-12-04T18:23:31Z 14 945265a11bbeab85a3d8d8f21ce4d274caaa10083e0788266cf98a11bd7c5c58
