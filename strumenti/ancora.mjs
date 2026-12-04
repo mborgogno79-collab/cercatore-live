@@ -29,12 +29,12 @@ const ora = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
 const seq = esito.ultimo ? esito.ultimo.seq : 0;
 const hash = esito.ultimo ? esito.ultimo.hash : ZERO;
 const riga = `${ora} ${seq} ${hash}`;
+mkdirSync('dati/catena/giorni', { recursive: true }); // la prima volta la cartella non c'è ancora
 if (!existsSync(FILE)) {
   writeFileSync(FILE, '# Ancore della catena dei certificati Il Cercatore Certificato.\n' +
     '# Ogni notte: data e ora (UTC), numero dell\'ultimo anello, sua impronta SHA-256.\n' +
     '# Come ricontrollare: https://mborgogno79-collab.github.io/cercatore-live/catena.html\n');
 }
 appendFileSync(FILE, riga + '\n');
-mkdirSync('dati/catena/giorni', { recursive: true });
 writeFileSync(`dati/catena/giorni/${ora.slice(0, 10)}.txt`, `Il Cercatore Certificato - ancora della catena dei certificati\n${riga}\n`);
 console.log(`Catena a posto: ${esito.anelli} anelli, ${esito.ancoreOk} ancore precedenti confermate. Ancora di oggi: ${riga}`);
