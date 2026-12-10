@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Il Cercatore Certificato · Cruscotto regionale (prototipo)</title>
+<style>
+  :root { --verde: #2F4A35; --crema: #F4EEE2; --ink: #1F2A22; --ink2: #5f665e; --oro: #C8913A; --carta: #ffffff; --riga: #E7E1D3; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--crema); color: var(--ink); }
+  header { background: var(--verde); color: var(--crema); padding: 16px 20px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 20px; flex: 1; min-width: 260px; }
+  header h1 small { display: block; font-weight: 400; font-size: 13px; opacity: .85; margin-top: 2px; }
+  .modo { display: flex; background: rgba(255,255,255,.12); border-radius: 10px; padding: 3px; }
+  .modo button { border: 0; background: transparent; color: var(--crema); padding: 8px 12px; border-radius: 8px; font-size: 14px; cursor: pointer; font-weight: 600; }
+  .modo button.on { background: var(--crema); color: var(--verde); }
+  .avviso { padding: 10px 20px; font-size: 14px; font-weight: 600; }
+  .avviso.prova { background: #F6D98B; color: #3d2f05; }
+  .avviso.reale { background: #DCEFD9; color: #1E5C2A; }
+  main { max-width: 1240px; margin: 0 auto; padding: 16px 20px 40px; }
+  .filtri { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; margin-bottom: 14px; }
+  .filtri label { font-size: 12px; color: var(--ink2); display: flex; flex-direction: column; gap: 4px; }
+  select { font-size: 15px; padding: 8px 10px; border-radius: 8px; border: 1px solid #c9c1ae; background: white; min-width: 150px; }
+  .kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .tile { background: var(--carta); border-radius: 12px; padding: 12px 14px; }
+  .tile .v { font-size: 28px; font-weight: 800; color: var(--verde); }
+  .tile .k { font-size: 13px; color: var(--ink2); margin-top: 2px; }
+  .griglia { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; }
+  @media (max-width: 900px) { .griglia { grid-template-columns: 1fr; } }
+  .card { background: var(--carta); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+  .card h2 { font-size: 16px; margin: 0 0 2px; }
+  .card .sub { font-size: 13px; color: var(--ink2); margin: 0 0 10px; }
+  #mappa svg { width: 100%; height: auto; display: block; }
+  #mappa path { stroke: #ffffff; stroke-width: .35; vector-effect: non-scaling-stroke; }
+  #mappa path.prov { fill: none; stroke: #6b6f66; stroke-width: 1; pointer-events: none; }
+  #mappa path:hover { stroke: var(--ink); stroke-width: 1.5; }
+  .legenda { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--ink2); margin-top: 8px; }
+  .legenda i { display: inline-block; width: 22px; height: 12px; border-radius: 3px; }
+  #barre svg { width: 100%; height: auto; display: block; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; font-size: 12px; color: var(--ink2); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--riga); }
+  td { padding: 7px 8px; border-bottom: 1px solid var(--riga); }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .tip { position: fixed; pointer-events: none; background: var(--ink); color: white; font-size: 13px; padding: 8px 10px; border-radius: 8px; line-height: 1.4; display: none; z-index: 10; max-width: 260px; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: #EFE7D4; color: #5b4a1e; vertical-align: middle; margin-left: 6px; }
+  .anom td:first-child { font-weight: 700; }
+  .stato { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: #8a4b12; }
+  .nota { font-size: 13px; color: var(--ink2); line-height: 1.5; }
+  .vuoto { color: var(--ink2); font-size: 14px; padding: 18px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Il Cercatore Certificato · Cruscotto regionale<small>Prototipo per la Regione Piemonte, Settore Foreste: totali anonimi per comune, mai il punto né il nome</small></h1>
+  <div class="modo" role="tablist" aria-label="Quali dati">
+    <button id="bProva" class="on" role="tab">Dati di prova</button>
+    <button id="bReale" role="tab">Dati reali</button>
+  </div>
+</header>
+<div id="avviso" class="avviso prova"></div>
+<main>
+  <div class="filtri">
+    <label>Anno<select id="fAnno"></select></label>
+    <label>Tipo di tartufo<select id="fTipo">
+      <option value="">Tutti</option><option value="bianco">Bianco</option><option value="nero">Nero pregiato</option>
+      <option value="scorzone">Scorzone</option><option value="altri">Altri (uncinato, bianchetto…)</option>
+    </select></label>
+    <label>Provincia<select id="fProv">
+      <option value="">Tutto il Piemonte</option><option>AL</option><option>AT</option><option>BI</option><option>CN</option>
+      <option>NO</option><option>TO</option><option>VB</option><option>VC</option>
+    </select></label>
+  </div>
+
+  <div class="kpi" id="kpi"></div>
+
+  <div class="griglia">
+    <div>
+      <div class="card">
+        <h2>Tartufo certificato per comune (kg)</h2>
+        <p class="sub" id="mappaSub">Passa sopra un comune per i dettagli.</p>
+        <div id="mappa"></div>
+        <div class="legenda" id="legenda"></div>
+      </div>
+    </div>
+    <div>
+      <div class="card">
+        <h2>Tartufo certificato per settimana (kg)</h2>
+        <p class="sub">Settimane dell'anno (da lunedì a domenica)</p>
+        <div id="barre"></div>
+      </div>
+      <div class="card">
+        <h2>Comuni con più raccolta</h2>
+        <div id="tabella"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="anomalie"></div>
+
+  <div class="card nota">
+    <b>Come sono fatti questi numeri.</b> Ogni numero viene dai certificati di raccolta dell'app: posizione e ora dal GPS del
+    telefono, foto scattata sul momento, registrazione sul server firmata e messa in una catena pubblica. Qui si vedono solo
+    totali: nessun punto GPS, nessun nome, nessun tesserino. Un comune compare solo se ci hanno raccolto almeno
+    <b>3 cercatori</b> diversi, così nessuno è riconoscibile. Le dichiarazioni settimanali dei tartufi piccoli (senza posizione)
+    entrano nei totali ma non nella mappa. Prossimo passo proposto: affiancare alla mappa le carte di potenzialità tartufigena
+    IPLA, per confrontare dove il tartufo potrebbe esserci e dove viene trovato davvero.
+  </div>
+</main>
+<div class="tip" id="tip"></div>
+<script src="cruscotto.js"></script>
+</body>
+</html>
