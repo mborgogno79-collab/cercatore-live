@@ -17,12 +17,14 @@
   a.btn { flex: 1; text-align: center; padding: 12px; border-radius: 10px; background: #C8913A; color: #1F2A22; font-weight: 700; text-decoration: none; min-width: 140px; }
   a.btn.red { background: #C62828; color: white; }
   .off { color: #FFE082; font-weight: 700; }
+  #nosignal { display: none; background: #5B4A1F; color: #FFE082; border-radius: 10px; padding: 8px 10px; font-size: 14px; font-weight: 600; }
 </style>
 </head>
 <body>
 <header>
   <h1 id="title">📡 Posizione live</h1>
   <div id="info">Carico la posizione…</div>
+  <div id="nosignal"></div>
 </header>
 <div id="map"></div>
 <footer>
@@ -45,7 +47,26 @@
 
   const map = L.map('map').setView([44.7, 8.0], 8);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
-  let marker = null, circle = null, first = true;
+  let marker = null, circle = null, route = null, first = true;
+  const nosignal = document.getElementById('nosignal');
+  const OLD_MIN = 5; // oltre 5 minuti senza posizioni nuove: probabilmente il telefono non ha campo
+  const call = (fn) => fetch(`${URL}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
+    headers: { apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p_token: token }),
+  });
+  // Il percorso fatto (anche quello registrato senza campo e arrivato dopo). Se il server non ha
+  // ancora live_track, semplicemente non si disegna.
+  async function loadTrack() {
+    try {
+      const r = await call('live_track');
+      if (!r.ok) return;
+      const pts = (await r.json()).map((x) => [x.latitude, x.longitude]);
+      if (pts.length < 2) return;
+      if (!route) route = L.polyline(pts, { color: '#C8913A', weight: 4, opacity: 0.9 }).addTo(map);
+      else route.setLatLngs(pts);
+    } catch (e) { /* senza rete: riprova al prossimo giro */ }
+  }
 
   const ago = (d) => {
     const m = Math.round((Date.now() - new Date(d)) / 60000);
@@ -57,16 +78,13 @@
   async function load() {
     if (token.length < 20) { info.innerHTML = `<span class="off">${T('Link non valido.', 'Invalid link.')}</span>`; return; }
     try {
-      const r = await fetch(`${URL}/rest/v1/rpc/live_get`, {
-        method: 'POST',
-        headers: { apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ p_token: token }),
-      });
+      const r = await call('live_get');
       const rows = await r.json();
       const s = Array.isArray(rows) ? rows[0] : null;
       if (!s) { info.innerHTML = `<span class="off">${T('Link non valido o scaduto.', 'Link not valid or expired.')}</span>`; return; }
       document.getElementById('title').textContent = `📡 ${s.nickname}`;
-      if (!s.active) { info.innerHTML = `<span class="off">${T('Condivisione terminata.', 'Sharing has ended.')}</span>`; return; }
+      nosignal.style.display = 'none';
+      if (!s.active) { if (route) { route.remove(); route = null; } info.innerHTML = `<span class="off">${T('Condivisione terminata.', 'Sharing has ended.')}</span>`; return; }
       if (s.latitude == null) { info.textContent = T('In attesa della prima posizione…', 'Waiting for the first location…'); return; }
       const p = [s.latitude, s.longitude];
       if (!marker) { marker = L.marker(p).addTo(map); circle = L.circle(p, { radius: s.accuracy_m || 20, color: '#C62828' }).addTo(map); }
@@ -76,6 +94,12 @@
       const until = new Date(s.expires_at).toLocaleTimeString(en ? 'en-GB' : 'it-IT', { hour: '2-digit', minute: '2-digit' });
       info.textContent = `${T('Ultimo aggiornamento', 'Last update')}: ${ago(s.updated_at)}` +
         (s.accuracy_m ? ` · ±${Math.round(s.accuracy_m)} m` : '') + ` · ${T('attiva fino alle', 'on until')} ${until}`;
+      if (Date.now() - new Date(s.updated_at) > OLD_MIN * 60000) {
+        nosignal.textContent = T('📶 Probabilmente il telefono è senza segnale: la posizione si aggiornerà (con il percorso fatto) appena torna il campo.',
+          '📶 The phone probably has no signal: the location (and the route taken) will update as soon as it is back in coverage.');
+        nosignal.style.display = 'block';
+      }
+      loadTrack();
     } catch (e) {
       info.textContent = T('Nessuna connessione, riprovo…', 'No connection, retrying…');
     }
