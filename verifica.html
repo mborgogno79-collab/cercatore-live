@@ -34,7 +34,7 @@
     <input id="c" placeholder="K7QF-2M9X" autocomplete="off" aria-label="Codice">
     <button id="b">Verifica</button>
   </form>
-  <p class="muted" id="note">Il certificato è registrato sul server al momento della raccolta. Posizione e ora vengono dal GPS del telefono; il comune lo calcola il server dalla posizione; la foto è conservata sul server e non può servire per due certificati. Peso e tesserino sono dichiarati dal raccoglitore. Per privacy si mostra solo il comune, mai il punto esatto. Ogni certificato è firmato digitalmente dal server e registrato in una <a href="catena.html">catena pubblica</a> controllabile da chiunque.</p>
+  <p class="muted" id="note">Il certificato è registrato sul server al momento della raccolta. Posizione e ora vengono dal GPS del telefono; il comune lo calcola il server dalla posizione; la foto è conservata sul server e non può servire per due certificati. Peso e tesserino sono dichiarati dal raccoglitore. Per privacy si mostra solo il comune: il punto esatto serve al server solo per calcolarlo, poi non viene conservato (resta sul telefono del raccoglitore). Ogni certificato è firmato digitalmente dal server e registrato in una <a href="catena.html">catena pubblica</a> controllabile da chiunque.</p>
 </main>
 <script>
   // Pagina pubblica di verifica: il codice arriva dal QR del certificato (dopo il #).
@@ -157,7 +157,31 @@
     return res;
   }
 
-  async function check(code) {
+  // ---------- Prova del punto (dalla versione 1.1.5 il punto esatto resta sul telefono del raccoglitore) ----------
+  // Il raccoglitore può mandare un link verifica.html#CODICE&punto=lat,lon,segreto: la pagina ricalcola l'impronta
+  // sha256('cercatore-punto|v1|CODICE|lat|lon|segreto') e la confronta con quella firmata il giorno della raccolta.
+  // Quello che sta dopo il # resta in questo browser: non arriva a nessun server.
+  function parsePunto(hash) {
+    const m = String(hash).match(/[&?]punto=(-?\d{1,3}\.\d{6}),(-?\d{1,3}\.\d{6}),([0-9a-fA-F]{64})/);
+    return m ? { lat: m[1], lon: m[2], secret: m[3].toLowerCase() } : null;
+  }
+  async function puntoRows(c, punto) {
+    let p = null;
+    try { p = JSON.parse(c.signed_payload || c.payload || 'null'); } catch (e) { p = null; }
+    if (!p) return [];
+    if (p.punto_tolto_at) return [[T('Punto esatto', 'Exact point'), T('tolto dal server il ', 'removed from the server on ') + fmt(p.punto_tolto_at)]];
+    if (!p.place_proof) return [];
+    const rows = [[T('Punto esatto', 'Exact point'), T('non conservato sul server: c\'è solo la sua impronta digitale. Il punto lo ha solo il raccoglitore, sul suo telefono.', 'not kept on the server: only its digital fingerprint is. Only the harvester has the point, on their phone.')]];
+    if (punto) {
+      const h = await sha256('cercatore-punto|v1|' + c.code + '|' + punto.lat + '|' + punto.lon + '|' + punto.secret);
+      rows.push([T('Prova del punto', 'Point proof'), h === p.place_proof
+        ? '✅ ' + T('il punto ', 'the point ') + punto.lat + ', ' + punto.lon + T(' corrisponde a quello registrato il giorno della raccolta', ' matches the one registered on the day of the harvest')
+        : '❌ ' + T('il punto o il codice segreto NON corrispondono a questo certificato', 'the point or the secret code do NOT match this certificate')]);
+    }
+    return rows;
+  }
+
+  async function check(code, punto) {
     out.innerHTML = '<div class="status wait">' + T('Controllo…', 'Checking…') + '</div>';
     try {
       const r = await fetch(URL + '/rest/v1/rpc/verify_certificate', {
@@ -186,6 +210,7 @@
       let sic = { rows: [], bad: null };
       try { sic = await sicurezza(c); } catch (e) { /* in caso di problemi la pagina resta come prima */ }
       rows.push(...sic.rows);
+      try { rows.push(...await puntoRows(c, punto)); } catch (e) { /* niente prova del punto */ }
       out.innerHTML =
         (sic.bad
           ? '<div class="status bad">⚠️ ' + esc(sic.bad) + ' ' + T('Questo certificato NON è valido.', 'This certificate is NOT valid.') + '</div>'
@@ -215,10 +240,11 @@
   if (en) {
     document.getElementById('title').textContent = '✅ Il Cercatore · Certificate check';
     document.getElementById('b').textContent = 'Check';
-    document.getElementById('note').textContent = 'The certificate is registered on the server at harvest time. Position and time come from the phone GPS; the town is computed by the server from the position; the photo is kept on the server and cannot be used for two certificates. Weight and permit are declared by the harvester. For privacy only the town is shown, never the exact spot. Every certificate is digitally signed by the server and recorded in a public chain that anyone can check (catena.html).';
+    document.getElementById('note').textContent = 'The certificate is registered on the server at harvest time. Position and time come from the phone GPS; the town is computed by the server from the position; the photo is kept on the server and cannot be used for two certificates. Weight and permit are declared by the harvester. For privacy only the town is shown: the server uses the exact spot only to compute it and does not keep it (it stays on the harvester’s phone). Every certificate is digitally signed by the server and recorded in a public chain that anyone can check (catena.html).';
   }
-  const first = parse(decodeURIComponent(location.hash.slice(1)));
-  if (first) { document.getElementById('c').value = first; check(first); }
+  const hash = decodeURIComponent(location.hash.slice(1));
+  const first = parse(hash.split(/[&?]/)[0]);
+  if (first) { document.getElementById('c').value = first; check(first, parsePunto(hash)); }
 </script>
 </body>
 </html>
