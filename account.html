@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Il Cercatore · Account</title>
+<style>
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #F4EEE2; color: #1F2A22; }
+  header { background: #2F4A35; color: #F4EEE2; padding: 18px 16px; }
+  header h1 { margin: 0; font-size: 21px; }
+  main { max-width: 520px; margin: 0 auto; padding: 16px 16px 40px; }
+  .status { padding: 14px 16px; border-radius: 12px; font-weight: 700; font-size: 17px; margin-bottom: 14px; line-height: 1.4; }
+  .ok { background: #DCEFD9; color: #1E5C2A; }
+  .bad { background: #F8D7D5; color: #9B1C1C; }
+  .wait { background: #EFE7D4; color: #5f665e; }
+  form { display: none; flex-direction: column; gap: 10px; }
+  label { font-weight: 600; font-size: 15px; }
+  input { font-size: 18px; padding: 11px; border-radius: 10px; border: 1px solid #bbb; }
+  button { font-size: 17px; padding: 12px 16px; border-radius: 10px; border: 0; background: #C8913A; color: #1F2A22; font-weight: 700; margin-top: 6px; }
+  button:disabled { opacity: .6; }
+  .muted { color: #5f665e; font-size: 13px; margin-top: 16px; line-height: 1.45; }
+  .show { font-size: 14px; display: flex; gap: 6px; align-items: center; font-weight: 400; }
+</style>
+</head>
+<body>
+<header><h1>🍄 Il Cercatore · Account</h1></header>
+<main>
+  <div id="out" class="status wait">Un momento…</div>
+  <form id="f" autocomplete="off">
+    <label for="p1">Nuova password</label>
+    <input id="p1" type="password" autocomplete="new-password" minlength="10" required>
+    <label for="p2">Scrivila di nuovo</label>
+    <input id="p2" type="password" autocomplete="new-password" minlength="10" required>
+    <label class="show"><input id="see" type="checkbox"> Mostra le password</label>
+    <button id="b" type="submit">Salva la nuova password</button>
+    <p class="muted">Almeno 10 caratteri, con lettere e numeri. Dopo il cambio, su tutti i telefoni dovrai entrare con la password nuova.</p>
+  </form>
+  <p class="muted">Questa pagina serve solo per i link che l'app Il Cercatore manda per email (conferma dell'email e nuova password). Se non hai chiesto tu l'email, ignorala: senza il link nessuno può cambiare la tua password.</p>
+</main>
+<script>
+  // Pagina pubblica: riceve il link delle email di Supabase (conferma account e recupero password).
+  // Il link arriva con i dati dopo il # (access_token, type) oppure con un errore (link scaduto o già usato).
+  // La password nuova va direttamente da qui a Supabase; la pagina non salva niente.
+  const SUPABASE_URL = 'https://obixpbhdqhnjkyplttmf.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_UdbA9AvkFjWJIaLF0Hcn5A_9VpwFhAY';
+
+  const out = document.getElementById('out');
+  const form = document.getElementById('f');
+  const say = (text, kind) => { out.textContent = text; out.className = 'status ' + kind; };
+
+  const params = new URLSearchParams(location.hash.slice(1) || location.search.slice(1));
+  // Il gettone non deve restare nella barra degli indirizzi né nella cronologia.
+  history.replaceState(null, '', location.pathname);
+
+  const token = params.get('access_token');
+  const type = params.get('type');
+  const errCode = params.get('error_code') || params.get('error');
+
+  if (errCode) {
+    say(/expired|otp/i.test(errCode)
+      ? 'Il link è scaduto o è già stato usato. Dall\'app chiedi una nuova email con "Password dimenticata" e apri subito il link più recente.'
+      : 'Il link non è valido. Dall\'app chiedi una nuova email.', 'bad');
+  } else if (token && type === 'recovery') {
+    say('Scegli la nuova password per il tuo account.', 'wait');
+    form.style.display = 'flex';
+  } else if (token && (type === 'signup' || type === 'email_change' || type === 'magiclink')) {
+    say('✅ Email confermata. Torna nell\'app Il Cercatore e premi "Accedi".', 'ok');
+  } else if (params.get('code')) {
+    say('Questo link va aperto sullo stesso telefono da cui l\'hai chiesto. Dall\'app chiedi una nuova email.', 'bad');
+  } else {
+    say('Questa pagina si apre dal link nell\'email del Cercatore.', 'wait');
+  }
+
+  document.getElementById('see').addEventListener('change', (e) => {
+    for (const id of ['p1', 'p2']) document.getElementById(id).type = e.target.checked ? 'text' : 'password';
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const p1 = document.getElementById('p1').value;
+    const p2 = document.getElementById('p2').value;
+    if (p1 !== p2) return say('Le due password non sono uguali.', 'bad');
+    if (p1.length < 10 || !/[a-zA-Z]/.test(p1) || !/[0-9]/.test(p1)) return say('Servono almeno 10 caratteri, con lettere e numeri.', 'bad');
+    const b = document.getElementById('b');
+    b.disabled = true;
+    const headers = { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+    try {
+      const r = await fetch(SUPABASE_URL + '/auth/v1/user', { method: 'PUT', headers, body: JSON.stringify({ password: p1 }) });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        const m = (j.msg || j.message || j.error_description || '') + ' ' + (j.error_code || j.code || '');
+        b.disabled = false;
+        if (/same_password|different from the old/i.test(m)) return say('La nuova password deve essere diversa da quella vecchia.', 'bad');
+        if (/weak|characters|should contain/i.test(m)) return say('Password troppo debole: almeno 10 caratteri, con lettere e numeri.', 'bad');
+        if (r.status === 401 || /expired|jwt|session/i.test(m)) { form.style.display = 'none'; return say('Il link è scaduto. Dall\'app chiedi una nuova email con "Password dimenticata".', 'bad'); }
+        return say('Non sono riuscito a salvare la password. Riprova tra poco.', 'bad');
+      }
+      // Chiude tutti gli accessi aperti con la password vecchia (su ogni telefono).
+      await fetch(SUPABASE_URL + '/auth/v1/logout?scope=global', { method: 'POST', headers }).catch(() => {});
+      form.style.display = 'none';
+      say('✅ Password cambiata. Apri l\'app Il Cercatore ed entra con la password nuova.', 'ok');
+    } catch {
+      b.disabled = false;
+      say('Manca la connessione. Riprova quando hai internet.', 'bad');
+    }
+  });
+</script>
+</body>
+</html>
