@@ -14,6 +14,7 @@
   .ok { background: #DCEFD9; color: #1E5C2A; }
   .bad { background: #F8D7D5; color: #9B1C1C; }
   .wait { background: #EFE7D4; color: #5f665e; }
+  .status small { display: block; font-weight: 600; font-size: 15px; margin-top: 4px; }
   .code { font-size: 26px; font-weight: 800; letter-spacing: 2px; text-align: center; margin: 6px 0 14px; color: #2F4A35; }
   table { width: 100%; border-collapse: collapse; background: white; border-radius: 12px; overflow: hidden; }
   td { padding: 10px 12px; border-bottom: 1px solid #EEE7D8; vertical-align: top; font-size: 15px; }
@@ -181,8 +182,40 @@
     return rows;
   }
 
+  // ---------- Dove si trova il tartufo adesso (Il Raccolto Certificato) ----------
+  // Se il server non risponde o non ha ancora queste informazioni la pagina resta come prima.
+  const giorno = (d) => new Date(d).toLocaleDateString(en ? 'en-GB' : 'it-IT', { day: 'numeric', month: 'long', year: 'numeric' });
+  async function passaggio(code) {
+    try {
+      const s = await Promise.race([rpc('certificato_stato', { p_code: code }), new Promise((ok) => setTimeout(ok, 5000))]);
+      return s && s.stato ? s : null;
+    } catch (e) { return null; }
+  }
+  function statoHtml(s) {
+    const box = (cl, titolo, sotto) => '<div class="status ' + cl + '">' + titolo + (sotto ? '<small>' + sotto + '</small>' : '') + '</div>';
+    const valido = '✅ ' + T('Certificato valido', 'Valid certificate');
+    if (!s) return box('ok', valido);
+    // la data di fine c'è solo quando la scadenza dei certificati è accesa sul server
+    const fino = s.vale_fino ? T('Vale fino al ', 'Valid until ') + giorno(s.vale_fino) : '';
+    const ceduto = s.a ? T('Già ceduto a ', 'Passed on to ') + esc(s.a) + T(', il ', ', on ') + giorno(s.il) : '';
+    switch (s.stato) {
+      case 'dal_cercatore': return box('ok', '✅ ' + T("Valido, ancora in mano a chi l'ha raccolto", 'Valid, still with the harvester'), fino);
+      case 'in_viaggio': return box('wait', '📦 ' + T('In viaggio', 'On its way'), T('Spedito: chi lo riceve deve ancora accettarlo.', 'Shipped: the recipient has yet to accept it.') + (ceduto ? '<br>' + ceduto : ''));
+      case 'in_attesa': return box('wait', '⏳ ' + T('In attesa di accettazione', 'Waiting to be accepted'), T('Chi lo riceve deve ancora accettarlo.', 'The recipient has yet to accept it.') + (ceduto ? '<br>' + ceduto : ''));
+      case 'ceduto': return box('ok', valido, [ceduto, fino].filter(Boolean).join('<br>'));
+      case 'non_accettato': return box('bad', '⌛ ' + T('Scaduto', 'Expired'), T('È stato ceduto, ma nessuno lo ha accettato in tempo.', 'It was passed on, but nobody accepted it in time.') + (ceduto ? '<br>' + ceduto : ''));
+      case 'scaduto': return box('bad', '⌛ ' + T('Scaduto il ', 'Expired on ') + giorno(s.vale_fino), T('I dati della raccolta qui sotto sono autentici, ma il tartufo non è più fresco.', 'The harvest data below is authentic, but the truffle is no longer fresh.') + (ceduto ? '<br>' + ceduto : ''));
+      default: return box('ok', valido);
+    }
+  }
+
+  // Certificati fatti per una dimostrazione: si vede per primo, prima dello stato.
+  const provaHtml = (s) => !s || !s.prova ? '' : '<div class="status wait">🧪 ' + T('CERTIFICATO DI PROVA', 'TEST CERTIFICATE') +
+    '<small>' + T('Fatto per una dimostrazione: non è un tartufo raccolto davvero.', 'Made for a demonstration: not a truffle that was actually harvested.') + '</small></div>';
+
   async function check(code, punto) {
     out.innerHTML = '<div class="status wait">' + T('Controllo…', 'Checking…') + '</div>';
+    const dove = passaggio(code);
     try {
       const r = await fetch(URL + '/rest/v1/rpc/verify_certificate', {
         method: 'POST',
@@ -210,8 +243,9 @@
       let sic = { rows: [], bad: null };
       try { sic = await sicurezza(c); } catch (e) { /* in caso di problemi la pagina resta come prima */ }
       rows.push(...sic.rows);
+      const stato = await dove;
       try { rows.push(...await puntoRows(c, punto)); } catch (e) { /* niente prova del punto */ }
-      out.innerHTML =
+      out.innerHTML = provaHtml(stato) +
         (sic.bad
           ? '<div class="status bad">⚠️ ' + esc(sic.bad) + ' ' + T('Questo certificato NON è valido.', 'This certificate is NOT valid.') + '</div>'
           : !c.seal_ok
@@ -220,7 +254,7 @@
           ? '<div class="status bad">❌ ' + T('Certificato ANNULLATO dal raccoglitore il ', 'Certificate CANCELLED by the harvester on ') + fmt(c.cancelled_at) +
             (c.cancel_reason ? '<br>' + T('Motivo: ', 'Reason: ') + esc(c.cancel_reason) : '') + '</div>'
           : c.seal_ok
-          ? '<div class="status ok">✅ ' + T('Certificato valido', 'Valid certificate') + '</div>'
+          ? statoHtml(stato)
           : '<div class="status bad">⚠️ ' + T('Dati alterati: questo certificato NON è valido', 'Data altered: this certificate is NOT valid') + '</div>') +
         '<div class="code">' + esc(c.code) + '</div>' +
         '<table>' + rows.map((x) => '<tr><td>' + esc(x[0]) + '</td><td>' + esc(x[1]) + '</td></tr>').join('') + '</table>' +
