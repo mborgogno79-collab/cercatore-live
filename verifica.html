@@ -195,18 +195,23 @@
     const box = (cl, titolo, sotto) => '<div class="status ' + cl + '">' + titolo + (sotto ? '<small>' + sotto + '</small>' : '') + '</div>';
     const valido = '✅ ' + T('Certificato valido', 'Valid certificate');
     if (!s) return box('ok', valido);
-    const fino = T('Vale fino al ', 'Valid until ') + giorno(s.vale_fino);
+    // la data di fine c'è solo quando la scadenza dei certificati è accesa sul server
+    const fino = s.vale_fino ? T('Vale fino al ', 'Valid until ') + giorno(s.vale_fino) : '';
     const ceduto = s.a ? T('Già ceduto a ', 'Passed on to ') + esc(s.a) + T(', il ', ', on ') + giorno(s.il) : '';
     switch (s.stato) {
       case 'dal_cercatore': return box('ok', '✅ ' + T("Valido, ancora in mano a chi l'ha raccolto", 'Valid, still with the harvester'), fino);
       case 'in_viaggio': return box('wait', '📦 ' + T('In viaggio', 'On its way'), T('Spedito: chi lo riceve deve ancora accettarlo.', 'Shipped: the recipient has yet to accept it.') + (ceduto ? '<br>' + ceduto : ''));
       case 'in_attesa': return box('wait', '⏳ ' + T('In attesa di accettazione', 'Waiting to be accepted'), T('Chi lo riceve deve ancora accettarlo.', 'The recipient has yet to accept it.') + (ceduto ? '<br>' + ceduto : ''));
-      case 'ceduto': return box('ok', valido, ceduto + '<br>' + fino);
+      case 'ceduto': return box('ok', valido, [ceduto, fino].filter(Boolean).join('<br>'));
       case 'non_accettato': return box('bad', '⌛ ' + T('Scaduto', 'Expired'), T('È stato ceduto, ma nessuno lo ha accettato in tempo.', 'It was passed on, but nobody accepted it in time.') + (ceduto ? '<br>' + ceduto : ''));
       case 'scaduto': return box('bad', '⌛ ' + T('Scaduto il ', 'Expired on ') + giorno(s.vale_fino), T('I dati della raccolta qui sotto sono autentici, ma il tartufo non è più fresco.', 'The harvest data below is authentic, but the truffle is no longer fresh.') + (ceduto ? '<br>' + ceduto : ''));
       default: return box('ok', valido);
     }
   }
+
+  // Certificati fatti per una dimostrazione: si vede per primo, prima dello stato.
+  const provaHtml = (s) => !s || !s.prova ? '' : '<div class="status wait">🧪 ' + T('CERTIFICATO DI PROVA', 'TEST CERTIFICATE') +
+    '<small>' + T('Fatto per una dimostrazione: non è un tartufo raccolto davvero.', 'Made for a demonstration: not a truffle that was actually harvested.') + '</small></div>';
 
   async function check(code, punto) {
     out.innerHTML = '<div class="status wait">' + T('Controllo…', 'Checking…') + '</div>';
@@ -240,7 +245,7 @@
       rows.push(...sic.rows);
       const stato = await dove;
       try { rows.push(...await puntoRows(c, punto)); } catch (e) { /* niente prova del punto */ }
-      out.innerHTML =
+      out.innerHTML = provaHtml(stato) +
         (sic.bad
           ? '<div class="status bad">⚠️ ' + esc(sic.bad) + ' ' + T('Questo certificato NON è valido.', 'This certificate is NOT valid.') + '</div>'
           : !c.seal_ok
