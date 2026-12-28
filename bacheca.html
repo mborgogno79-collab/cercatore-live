@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Bacheca · Il Raccolto Certificato</title>
+<link rel="icon" href="risorse/logo-raccolto.png">
+<style>
+  @font-face { font-family: 'Zilla Slab'; font-weight: 700; font-display: swap; src: url(risorse/zilla-slab-bold.woff2) format('woff2'); }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; background: #EEF0E8; color: #1F2A22; }
+  h1, h2 { font-family: 'Zilla Slab', Georgia, serif; font-weight: 700; margin: 0; font-variant-numeric: lining-nums; }
+  header { background: #5A3E2B; color: #F4EEE2; }
+  header div, main { max-width: 620px; margin: 0 auto; }
+  header div { padding: 32px 20px 26px; }
+  header h1 { font-size: clamp(30px, 9vw, 42px); line-height: 1.08; overflow-wrap: anywhere; }
+  header p { margin: 8px 0 0; }
+  main { padding: 20px 16px 40px; }
+  article { background: #fff; border-radius: 16px; overflow: hidden; margin-bottom: 18px; }
+  article img { display: block; width: 100%; height: 240px; object-fit: cover; background: #5A3E2B; }
+  .corpo { padding: 18px 20px 8px; }
+  h2 { font-size: 27px; line-height: 1.15; }
+  .latino { font-style: italic; color: #545C52; margin: 2px 0 0; }
+  /* il cammino del tartufo, dal bosco al piatto */
+  ol { list-style: none; margin: 18px 0 8px; padding: 0; }
+  li { position: relative; padding: 0 0 16px 26px; }
+  li::before { content: ''; position: absolute; left: 0; top: 6px; width: 12px; height: 12px; border-radius: 50%; background: #C8913A; }
+  li::after { content: ''; position: absolute; left: 5px; top: 22px; bottom: -2px; width: 2px; background: #DBDFD2; }
+  li:last-child { padding-bottom: 4px; }
+  li:last-child::before { background: #2F4A35; }
+  li:last-child::after { display: none; }
+  li b { display: block; font-weight: 600; }
+  li span { color: #545C52; }
+  .verifica { display: flex; align-items: center; min-height: 52px; padding: 0 20px; border-top: 1px solid #DBDFD2; color: #2F4A35; font-weight: 600; }
+  .avviso { background: #fff; border-radius: 16px; padding: 22px 20px; }
+  .avviso p { margin: 8px 0 0; color: #545C52; }
+  footer { display: flex; gap: 12px; align-items: center; color: #545C52; font-size: 14px; padding: 6px 4px; }
+  footer img { width: 40px; height: 40px; border-radius: 9px; }
+  a:focus-visible { outline: 3px solid #C8913A; outline-offset: -3px; }
+</style>
+</head>
+<body>
+<header><div><h1 id="nome">Bacheca</h1><p id="sotto"></p></div></header>
+<main>
+  <div id="out" aria-live="polite"></div>
+  <footer><img src="risorse/logo-raccolto.png" alt=""><span id="piede"></span></footer>
+</main>
+<script>
+  // Bacheca pubblica di un ristorante o di un negozio: il codice arriva dal QR fisso (dopo il #).
+  // La chiave è quella pubblica dell'app; la funzione non dà mai il nome del cercatore né il punto della raccolta.
+  const URL = 'https://obixpbhdqhnjkyplttmf.supabase.co';
+  const KEY = 'sb_publishable_UdbA9AvkFjWJIaLF0Hcn5A_9VpwFhAY';
+  const en = !/^it/i.test(navigator.language || 'it');
+  const T = (it, eng) => (en ? eng : it);
+  const NOMI = { 'Tartufo bianco': 'White truffle', 'Tartufo nero pregiato': 'Black winter truffle', 'Scorzone': 'Summer truffle', 'Tartufo uncinato': 'Burgundy truffle', 'Bianchetto': 'Bianchetto truffle' };
+  const giorno = (d) => new Date(d).toLocaleDateString(en ? 'en-GB' : 'it-IT', { day: 'numeric', month: 'long' });
+  const $ = (id) => document.getElementById(id);
+  // Tutti i testi del server si scrivono con textContent: un nome non può mai diventare codice.
+  const el = (tag, testo, classe) => { const e = document.createElement(tag); if (testo != null) e.textContent = testo; if (classe) e.className = classe; return e; };
+
+  document.documentElement.lang = en ? 'en' : 'it';
+  $('piede').textContent = T('Il Raccolto Certificato: ogni tartufo ha un certificato fatto dal cercatore quando lo ha raccolto.',
+    'Il Raccolto Certificato: every truffle has a certificate made by the harvester when it was found.');
+
+  function avviso(titolo, testo) {
+    const a = el('div', null, 'avviso');
+    a.append(el('h2', titolo), el('p', testo));
+    $('out').replaceChildren(a);
+  }
+  function tappa(titolo, sotto) { const li = el('li'); li.append(el('b', titolo), el('span', sotto)); return li; }
+
+  function scheda(x, nome) {
+    const a = el('article');
+    const tipo = en ? (NOMI[x.nome] || x.nome) : x.nome;
+    if (x.foto) {
+      const i = el('img');
+      i.alt = T('Foto del tartufo', 'Photo of the truffle'); i.loading = 'lazy';
+      i.src = URL + '/storage/v1/object/public/certificati/' + encodeURI(x.foto);
+      i.onerror = () => i.remove();
+      a.append(i);
+    }
+    const c = el('div', null, 'corpo');
+    c.append(el('h2', tipo + ', ' + Number(x.grammi).toLocaleString(en ? 'en-GB' : 'it-IT') + ' g'));
+    if (x.nome_latino) c.append(el('p', x.nome_latino, 'latino'));
+    const via = el('ol');
+    const luogo = x.comune ? x.comune + (x.provincia ? ' (' + x.provincia + ')' : '') : '';
+    via.append(x.settimanale
+      ? tappa(T('Piccoli tartufi della settimana', 'Small truffles of the week'), T('Pesati il ', 'Weighed on ') + giorno(x.raccolto_il))
+      : tappa(T('Raccolto', 'Found') + (luogo ? T(' nel comune di ', ' in ') + luogo : ''), giorno(x.raccolto_il)));
+    for (const k of x.commercianti || []) via.append(tappa(k.nome, giorno(k.il)));
+    via.append(tappa(nome, T('Arrivato il ', 'Arrived on ') + giorno(x.arrivato_il)));
+    c.append(via);
+    const v = el('a', T('Verifica il certificato ', 'Check certificate ') + x.code, 'verifica');
+    v.href = 'verifica.html#' + x.code;
+    a.append(c, v);
+    return a;
+  }
+
+  async function mostra() {
+    const k = location.hash.slice(1).toLowerCase();
+    if (!/^[a-z0-9]{6,20}$/.test(k)) return avviso(T('Manca il codice', 'Missing code'), T('Inquadra il QR che trovi al ristorante o in negozio.', 'Scan the QR code you find at the restaurant or shop.'));
+    $('out').replaceChildren(el('p', T('Un momento…', 'One moment…')));
+    let b;
+    try {
+      const r = await fetch(URL + '/rest/v1/rpc/bacheca_pubblica', {
+        method: 'POST', headers: { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_bacheca: k }),
+      });
+      if (!r.ok) throw new Error(r.status);
+      b = await r.json();
+    } catch (e) {
+      return avviso(T('Non riesco a caricare la bacheca', 'Cannot load the board'), T('Controlla la connessione e ricarica la pagina.', 'Check your connection and reload the page.'));
+    }
+    if (!b) return avviso(T('Bacheca non trovata', 'Board not found'), T('Inquadra di nuovo il QR.', 'Scan the QR code again.'));
+    $('nome').textContent = b.nome;
+    document.title = b.nome + ' · Il Raccolto Certificato';
+    if (!b.accesa) return avviso(T('Bacheca spenta', 'Board switched off'), T('In questo momento non ci sono tartufi da mostrare.', 'There are no truffles to show right now.'));
+    $('sotto').textContent = T('I tartufi di questi giorni e da dove vengono', "These days' truffles and where they come from");
+    if (!b.tartufi.length) return avviso(T('Oggi niente tartufi', 'No truffles today'), T('Torna a trovarci: qui compaiono appena arrivano.', 'Come back soon: they appear here as soon as they arrive.'));
+    $('out').replaceChildren(...b.tartufi.map((x) => scheda(x, b.nome)));
+  }
+  window.addEventListener('hashchange', mostra);
+  mostra();
+</script>
+</body>
+</html>
