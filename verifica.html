@@ -73,7 +73,7 @@
   const unb64 = (s) => Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0));
   const rpc = (name, body) => fetch(URL + '/rest/v1/rpc/' + name, {
     method: 'POST', headers: { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  }).then((r) => r.json());
+  }).then((r) => { if (!r.ok) throw new Error(name + ' ' + r.status); return r.json(); });
   const sameTime = (a, b) => (a == null && b == null) || (a != null && b != null && new Date(a).getTime() === new Date(b).getTime());
   const same = (a, b) => (a ?? null) === (b ?? null);
   // I dati mostrati sono proprio quelli firmati?
@@ -86,20 +86,31 @@
       && sameTime(p.gps_time, c.gps_time) && sameTime(p.received_at, c.received_at) && sameTime(p.weighed_at, c.weighed_at)
       && sameTime(p.weight_fixed_at, c.weight_fixed_at) && sameTime(p.cancelled_at, c.cancelled_at);
   }
-  // Risultato: { rows: [[etichetta, testo]], bad: messaggio rosso o null }
+  // Risultato: { rows: [[etichetta, testo]], bad: messaggio rosso o null, dubbio: messaggio arancione o null }
+  // "dubbio" = la firma non si è potuta controllare: il riquadro non diventa mai verde.
   async function sicurezza(c) {
-    const res = { rows: [], bad: null };
-    if (c.signed_payload === undefined) return res; // server non ancora aggiornato: la pagina resta come prima
+    const res = { rows: [], bad: null, dubbio: null, riprova: false };
+    const nonConfermato = T('Firma digitale del server non controllata: per ora il certificato NON è confermato.', 'Server digital signature not checked: for now the certificate is NOT confirmed.');
+    if (c.signed_payload === undefined) { res.dubbio = nonConfermato; return res; }
     const recente = Date.now() - new Date(c.received_at).getTime() < 15 * 60 * 1000;
     let firmaOk = false;
     if (c.sig_refused) {
       res.bad = T('Certificato cambiato in un modo non permesso: il server si è rifiutato di firmarlo.', 'Certificate changed in a way that is not allowed: the server refused to sign it.');
       res.rows.push([T('Firma digitale', 'Digital signature'), '❌ ' + T('rifiutata', 'refused')]);
     } else if (!c.seal_sig) {
-      res.rows.push([T('Firma digitale', 'Digital signature'), recente ? '⏳ ' + T('in arrivo (entro un minuto)', 'arriving (within a minute)') : T('non ancora firmato', 'not signed yet')]);
+      res.rows.push([T('Firma digitale', 'Digital signature'), recente ? '⏳ ' + T('in arrivo (entro un minuto)', 'arriving (within a minute)') : '⚠️ ' + T('manca', 'missing')]);
+      res.riprova = recente;
+      res.dubbio = recente
+        ? T('Certificato appena registrato: la firma digitale del server arriva entro un minuto. Riprova tra poco.', 'Certificate just registered: the server digital signature arrives within a minute. Try again shortly.')
+        : T('Manca la firma digitale del server: questo certificato NON è confermato.', 'The server digital signature is missing: this certificate is NOT confirmed.');
     } else {
       let chiavi = [];
-      try { chiavi = (await (await fetch('dati/chiavi-firma.json', { cache: 'no-store' })).json()).chiavi || []; } catch (e) { /* nessuna chiave */ }
+      let chiaviOk = true;
+      try {
+        const r = await fetch('dati/chiavi-firma.json', { cache: 'no-store' });
+        if (!r.ok) throw new Error('chiavi ' + r.status);
+        chiavi = (await r.json()).chiavi || [];
+      } catch (e) { chiaviOk = false; }
       const k = chiavi.find((x) => x.id === c.sig_key);
       let valida = null;
       if (k) {
@@ -111,9 +122,15 @@
       let p = null;
       try { p = JSON.parse(c.signed_payload); } catch (e) { valida = false; }
       if (!k) {
-        res.rows.push([T('Firma digitale', 'Digital signature'), '⚠️ ' + T('firmato con una chiave che questa pagina non conosce', 'signed with a key this page does not know')]);
+        res.rows.push([T('Firma digitale', 'Digital signature'), '⚠️ ' + (chiaviOk
+          ? T('firmato con una chiave che questa pagina non conosce', 'signed with a key this page does not know')
+          : T('non riesco a leggere le chiavi pubbliche: riprova', 'cannot read the public keys: try again'))]);
+        res.dubbio = chiaviOk
+          ? T('Firmato con una chiave sconosciuta: questo certificato NON è confermato.', 'Signed with an unknown key: this certificate is NOT confirmed.')
+          : nonConfermato + ' ' + T('Riprova tra poco.', 'Try again shortly.');
       } else if (valida === null) {
         res.rows.push([T('Firma digitale', 'Digital signature'), T('questo browser non sa controllare la firma: aggiornalo o prova con un altro', 'this browser cannot check the signature: update it or try another one')]);
+        res.dubbio = nonConfermato + ' ' + T('Aggiorna il browser o prova con un altro.', 'Update the browser or try another one.');
       } else if (!valida) {
         res.bad = T('Firma digitale NON valida: i dati non sono quelli firmati dal server.', 'Digital signature NOT valid: the data is not what the server signed.');
         res.rows.push([T('Firma digitale', 'Digital signature'), '❌ ' + T('non valida', 'not valid')]);
@@ -122,6 +139,8 @@
         const inAttesa = recente || (c.cancelled_at && Date.now() - new Date(c.cancelled_at).getTime() < 10 * 60 * 1000);
         if (inAttesa) {
           res.rows.push([T('Firma digitale', 'Digital signature'), '⏳ ' + T('in aggiornamento: riprova tra un minuto', 'updating: try again in a minute')]);
+          res.riprova = true;
+          res.dubbio = T('Firma digitale in aggiornamento: riprova tra un minuto.', 'Digital signature updating: try again in a minute.');
         } else {
           res.bad = T('Dati cambiati dopo la firma del server.', 'Data changed after the server signed it.');
           res.rows.push([T('Firma digitale', 'Digital signature'), '❌ ' + T('i dati non corrispondono a quelli firmati', 'data does not match the signed data')]);
@@ -183,13 +202,26 @@
   }
 
   // ---------- Dove si trova il tartufo adesso (Il Raccolto Certificato) ----------
-  // Se il server non risponde o non ha ancora queste informazioni la pagina resta come prima.
+  // Risposta { ok: true, s } quando il server ha risposto (s = null per i certificati di prima e per i funghi:
+  // non si cedono, la pagina resta come prima). { ok: false } quando non risponde, va in errore o supera i 5 secondi:
+  // allora il riquadro NON è verde, perché non si sa se il tartufo è già stato ceduto.
   const giorno = (d) => new Date(d).toLocaleDateString(en ? 'en-GB' : 'it-IT', { day: 'numeric', month: 'long', year: 'numeric' });
   async function passaggio(code) {
+    const NO = { ok: false };
     try {
-      const s = await Promise.race([rpc('certificato_stato', { p_code: code }), new Promise((ok) => setTimeout(ok, 5000))]);
-      return s && s.stato ? s : null;
-    } catch (e) { return null; }
+      return await Promise.race([
+        fetch(URL + '/rest/v1/rpc/certificato_stato', {
+          method: 'POST', headers: { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ p_code: code }),
+        }).then(async (r) => {
+          if (!r.ok) return NO;
+          const s = await r.json();
+          if (s === null) return { ok: true, s: null };
+          return s && typeof s === 'object' && s.stato ? { ok: true, s } : NO; // risposta strana: non si sa
+        }),
+        new Promise((ok) => setTimeout(() => ok(NO), 5000)),
+      ]);
+    } catch (e) { return NO; }
   }
   function statoHtml(s) {
     const box = (cl, titolo, sotto) => '<div class="status ' + cl + '">' + titolo + (sotto ? '<small>' + sotto + '</small>' : '') + '</div>';
@@ -213,16 +245,15 @@
   const provaHtml = (s) => !s || !s.prova ? '' : '<div class="status wait">🧪 ' + T('CERTIFICATO DI PROVA', 'TEST CERTIFICATE') +
     '<small>' + T('Fatto per una dimostrazione: non è un tartufo raccolto davvero.', 'Made for a demonstration: not a truffle that was actually harvested.') + '</small></div>';
 
-  async function check(code, punto) {
-    out.innerHTML = '<div class="status wait">' + T('Controllo…', 'Checking…') + '</div>';
+  // Firma "in arrivo": la pagina ricontrolla da sola ogni 8 secondi, al massimo 12 volte (circa un minuto e mezzo).
+  let giro = { code: null, volte: 0, timer: null };
+  async function check(code, punto, auto) {
+    clearTimeout(giro.timer);
+    if (!auto || giro.code !== code) giro = { code, volte: 0, timer: null };
+    if (!auto) out.innerHTML = '<div class="status wait">' + T('Controllo…', 'Checking…') + '</div>';
     const dove = passaggio(code);
     try {
-      const r = await fetch(URL + '/rest/v1/rpc/verify_certificate', {
-        method: 'POST',
-        headers: { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ p_code: code }),
-      });
-      const c = (await r.json())[0];
+      const c = (await rpc('verify_certificate', { p_code: code }))[0]; // errore del server: si va al "riprova" in fondo
       if (!c) { out.innerHTML = '<div class="status bad">❌ ' + T('Codice non trovato: questo certificato non esiste.', 'Code not found: this certificate does not exist.') + '</div>'; return; }
       let w = g(c.weight_grams);
       if (c.weight_fixed_at) w += ' (' + T('corretto il ', 'corrected on ') + fmt(c.weight_fixed_at) + ', ' + T('prima ', 'was ') + g(c.weight_before) + ')';
@@ -240,10 +271,16 @@
         ...(TARTUFI.includes(c.kind) && c.tcr_ok != null ? [[T('Versamenti (dichiarati)', 'Payments (declared)'), vers(c)]] : []),
         [T('Registrato sul server', 'Registered on server'), fmt(c.received_at)],
       ];
-      let sic = { rows: [], bad: null };
-      try { sic = await sicurezza(c); } catch (e) { /* in caso di problemi la pagina resta come prima */ }
+      let sic = { rows: [], bad: null, dubbio: null };
+      try { sic = await sicurezza(c); } catch (e) { sic.dubbio = T('Controllo della firma non riuscito: per ora il certificato NON è confermato. Riprova.', 'Signature check failed: for now the certificate is NOT confirmed. Try again.'); }
       rows.push(...sic.rows);
-      const stato = await dove;
+      const pas = await dove;
+      if (sic.riprova && giro.code === code && giro.volte < 12) {
+        giro.volte++;
+        giro.timer = setTimeout(() => check(code, punto, true), 8000);
+      }
+      const stato = pas.ok ? pas.s : null;
+      const dubbio = sic.dubbio || (pas.ok ? null : T('Non riesco a controllare se questo tartufo è già stato ceduto: riprova tra poco. Finché non vedi il riquadro verde, non fidarti.', 'Cannot check whether this truffle has already been passed on: try again shortly. Until you see the green box, do not rely on it.'));
       try { rows.push(...await puntoRows(c, punto)); } catch (e) { /* niente prova del punto */ }
       out.innerHTML = provaHtml(stato) +
         (sic.bad
@@ -253,6 +290,8 @@
           : c.cancelled_at
           ? '<div class="status bad">❌ ' + T('Certificato ANNULLATO dal raccoglitore il ', 'Certificate CANCELLED by the harvester on ') + fmt(c.cancelled_at) +
             (c.cancel_reason ? '<br>' + T('Motivo: ', 'Reason: ') + esc(c.cancel_reason) : '') + '</div>'
+          : dubbio
+          ? '<div class="status wait">⚠️ ' + esc(dubbio) + '</div>'
           : c.seal_ok
           ? statoHtml(stato)
           : '<div class="status bad">⚠️ ' + T('Dati alterati: questo certificato NON è valido', 'Data altered: this certificate is NOT valid') + '</div>') +
